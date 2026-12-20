@@ -26,11 +26,13 @@
 #include <gz/common/Util.hh>
 #include <gz/gui/Dialog.hh>
 #include <gz/gui/MainWindow.hh>
+#include <gz/gui/Plugin.hh>
 #include <gz/transport/Node.hh>
 #include <gz/utils/ExtraTestMacros.hh>
 
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QTemporaryFile>
 #include <QWindow>
 
 #include "gz/sim/gui/Gui.hh"
@@ -178,6 +180,42 @@ TEST_F(GuiTest, GZ_UTILS_TEST_ENABLED_ONLY_ON_LINUX(PathManager))
     EXPECT_EQ("/from_callback", paths[2]);
     EXPECT_EQ("/new/path", paths[3]);
   }
+}
+
+/////////////////////////////////////////////////
+TEST_F(GuiTest, GZ_UTILS_TEST_ENABLED_ONLY_ON_LINUX(DefaultWindowConfig))
+{
+  transport::Node node;
+  std::function<bool(msgs::StringMsg_V &)> worldsCb =
+      [](msgs::StringMsg_V &_res)
+      {
+        _res.add_data("world_name");
+        return true;
+      };
+  ASSERT_TRUE(node.Advertise("/gazebo/worlds", worldsCb));
+  std::function<bool(msgs::GUI &)> guiInfoCb =
+      [](msgs::GUI &_res)
+      {
+        _res.add_plugin()->set_filename("Publisher");
+        return true;
+      };
+  ASSERT_TRUE(node.Advertise("/world/world_name/gui/info", guiInfoCb));
+
+  QTemporaryFile configFile;
+  ASSERT_TRUE(configFile.open());
+  configFile.write("<window><style material_theme='Dark'/>"
+      "<server_control_service>/custom/control</server_control_service>"
+      "</window>");
+  configFile.close();
+  const auto config = configFile.fileName().toStdString();
+  auto app = createGui(gg_argc, gg_argv, nullptr, config.c_str(), true,
+      nullptr);
+  ASSERT_NE(nullptr, app);
+  auto mainWin = app->findChild<gui::MainWindow *>();
+  ASSERT_NE(nullptr, mainWin);
+  EXPECT_EQ(QString("Dark"), mainWin->MaterialTheme());
+  EXPECT_EQ("/custom/control", mainWin->ServerControlService());
+  EXPECT_EQ(1, mainWin->findChildren<gui::Plugin *>().size());
 }
 
 /////////////////////////////////////////////////

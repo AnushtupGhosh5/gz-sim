@@ -60,34 +60,6 @@ namespace sim
 inline namespace GZ_SIM_VERSION_NAMESPACE {
 namespace {
 
-std::unique_ptr<tinyxml2::XMLDocument> parseDefaultPlugins(
-    const std::string &_defaultConfig)
-{
-  const auto resolvedDefaultConfigPath =
-      gz::gui::App()->ResolveConfigFile(_defaultConfig);
-  auto pluginsDoc = std::make_unique<tinyxml2::XMLDocument>();
-  if (pluginsDoc->LoadFile(resolvedDefaultConfigPath.c_str()) ==
-      tinyxml2::XML_SUCCESS)
-  {
-    // Remove everything that's not a plugin
-    for (auto elem = pluginsDoc->FirstChildElement(); elem != nullptr;)
-    {
-      if (std::strcmp("plugin", elem->Value()) != 0)
-      {
-        auto tmp = elem;
-        elem = elem->NextSiblingElement();
-        pluginsDoc->DeleteChild(tmp);
-      }
-      else
-      {
-        elem = elem->NextSiblingElement();
-      }
-    }
-  }
-
-  return pluginsDoc;
-}
-
 auto combineUserAndDefaultPlugins(
     std::unique_ptr<tinyxml2::XMLDocument> _userPlugins,
     const tinyxml2::XMLDocument &_defaultPlugins, bool _includeDefaultPlugins)
@@ -519,6 +491,7 @@ std::unique_ptr<gz::gui::Application> createGui(
   if (!executed || !result || worldsMsg.data().empty())
     return nullptr;
 
+  tinyxml2::XMLDocument defaultConfigDoc;
   std::size_t runnerCount = 0;
 
   // Configuration file from command line
@@ -542,6 +515,12 @@ std::unique_ptr<gz::gui::Application> createGui(
   // GUI configuration from SDF (request to server)
   else
   {
+    if (_loadPluginsFromSdf)
+    {
+      const auto path = app->ResolveConfigFile(defaultConfig);
+      defaultConfigDoc.LoadFile(path.c_str());
+    }
+
     // TODO(anyone) Parallelize this if multiple worlds becomes an important use
     // case.
     for (int w = 0; w < worldsMsg.data_size(); ++w)
@@ -636,9 +615,8 @@ std::unique_ptr<gz::gui::Application> createGui(
         }
         userPlugins->Parse(pluginsXml.c_str());
 
-        const auto defaultPlugins = parseDefaultPlugins(defaultConfig);
         auto pluginsToLoad = combineUserAndDefaultPlugins(
-            std::move(userPlugins), *defaultPlugins,
+            std::move(userPlugins), defaultConfigDoc,
             guiPolicies.includeGuiDefaultPlugins);
 
         gzdbg  << "Loading plugins:\n";
@@ -669,6 +647,20 @@ std::unique_ptr<gz::gui::Application> createGui(
       gzerr << "Failed to load config file[" << defaultConfig << "]."
              << std::endl;
       return nullptr;
+    }
+  }
+  else if (!configFromCli)
+  {
+    // The SDF plugins are already loaded. Loading the full config here
+    // would replace them with the default plugin list.
+    if (auto *window = defaultConfigDoc.FirstChildElement("window"))
+    {
+      app->LoadWindowConfig(*window);
+      tinyxml2::XMLPrinter printer;
+      window->Accept(&printer);
+      gz::gui::WindowConfig config;
+      if (config.MergeFromXML(printer.CStr()))
+        mainWin->ApplyConfig(config);
     }
   }
   return app;
