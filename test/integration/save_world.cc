@@ -37,6 +37,7 @@
 #include <gz/math/Pose3.hh>
 #include <gz/transport/Node.hh>
 #include <gz/utils/ExtraTestMacros.hh>
+#include <sdf/Actor.hh>
 #include <sdf/AirPressure.hh>
 #include <sdf/Altimeter.hh>
 #include <sdf/Camera.hh>
@@ -285,6 +286,54 @@ TEST_F(SdfGeneratorFixture, ModelSpawnedWithNewName)
   auto *world = root.WorldByIndex(0);
   ASSERT_NE(nullptr, world);
   EXPECT_TRUE(world->ModelNameExists("new_model_name"));
+}
+
+/////////////////////////////////////////////////
+TEST_F(SdfGeneratorFixture, WorldWithClonedActor)
+{
+  this->LoadWorldFromString(R"(
+    <sdf version="1.9">
+      <world name="actors">
+        <plugin filename="gz-sim-user-commands-system"
+                name="gz::sim::systems::UserCommands"/>
+        <actor name="walker">
+          <pose>1 0 0 0 0 0</pose>
+          <script>
+            <trajectory id="0" type="walk">
+              <waypoint><time>0</time><pose>0 0 0 0 0 0</pose></waypoint>
+              <waypoint><time>1</time><pose>1 0 0 0 0 0</pose></waypoint>
+            </trajectory>
+          </script>
+        </actor>
+      </world>
+    </sdf>)");
+
+  transport::Node node;
+  msgs::EntityFactory req;
+  req.set_clone_name("walker");
+  req.set_name("walker_copy");
+  req.mutable_pose()->mutable_position()->set_x(5);
+  req.mutable_pose()->mutable_orientation()->set_w(1);
+  msgs::Boolean res;
+  bool result;
+  ASSERT_TRUE(node.Request("/world/actors/create", req, 5000, res, result));
+  ASSERT_TRUE(result);
+  ASSERT_TRUE(res.data());
+  this->server->Run(true, 1, false);
+  ASSERT_TRUE(this->server->EntityByName("walker_copy").has_value());
+
+  sdf::Root root;
+  ASSERT_TRUE(root.LoadSdfString(this->RequestGeneratedSdf("actors")).empty());
+  const auto *world = root.WorldByIndex(0);
+  ASSERT_NE(nullptr, world);
+  ASSERT_EQ(2u, world->ActorCount());
+  const auto *original = world->ActorByName("walker");
+  ASSERT_NE(nullptr, original);
+  EXPECT_EQ(math::Pose3d(1, 0, 0, 0, 0, 0), original->RawPose());
+  const auto *copy = world->ActorByName("walker_copy");
+  ASSERT_NE(nullptr, copy);
+  EXPECT_EQ(math::Pose3d(5, 0, 0, 0, 0, 0), copy->RawPose());
+  EXPECT_EQ(1u, copy->TrajectoryCount());
 }
 
 /////////////////////////////////////////////////

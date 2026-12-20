@@ -34,6 +34,7 @@
 #include <gz/common/URI.hh>
 
 #include "gz/sim/Util.hh"
+#include "gz/sim/components/Actor.hh"
 #include "gz/sim/components/AirPressureSensor.hh"
 #include "gz/sim/components/AirSpeedSensor.hh"
 #include "gz/sim/components/Altimeter.hh"
@@ -308,7 +309,6 @@ namespace sdf_generator
     // First remove child entities of <world> whose names can be changed during
     // simulation (eg. models). Then we add them back from the data in the
     // ECM.
-    // TODO(addisu) Remove actors
     std::vector<sdf::ElementPtr> toRemove;
     if (_elem->HasElement("model"))
     {
@@ -316,6 +316,14 @@ namespace sdf_generator
            modelElem = modelElem->GetNextElement("model"))
       {
         toRemove.push_back(modelElem);
+      }
+    }
+    if (_elem->HasElement("actor"))
+    {
+      for (auto actorElem = _elem->GetElement("actor"); actorElem;
+           actorElem = actorElem->GetNextElement("actor"))
+      {
+        toRemove.push_back(actorElem);
       }
     }
     if (_elem->HasElement("light"))
@@ -430,6 +438,45 @@ namespace sdf_generator
         auto includeElem = _elem->AddElement("include");
         const std::string uri = "file://" + modelDir;
         updateIncludeElement(includeElem, _ecm, modelEntity, uri);
+      }
+    }
+
+    // actors
+    std::vector<Entity> actorEntities;
+    _ecm.Each<components::Actor, components::ParentEntity, components::Name,
+        components::Pose>(
+        [&](const Entity &_actorEntity, const components::Actor *,
+            const components::ParentEntity *_parent,
+            const components::Name *, const components::Pose *)
+        {
+          if (_parent->Data() == _entity)
+            actorEntities.push_back(_actorEntity);
+          return true;
+        });
+    std::sort(actorEntities.begin(), actorEntities.end());
+
+    for (const auto &actorEntity : actorEntities)
+    {
+      const auto *actor = _ecm.Component<components::Actor>(actorEntity);
+      const auto *name = _ecm.Component<components::Name>(actorEntity);
+      const auto *pose = _ecm.Component<components::Pose>(actorEntity);
+      auto actorElem = _elem->AddElement("actor");
+      if (!copySdf(actor, actorElem))
+        actorElem->Copy(actor->Data().ToElement());
+      actorElem->GetAttribute("name")->Set(name->Data());
+
+      // Keep the original pose representation unless the actor moved.
+      if (pose->Data() != actor->Data().RawPose())
+      {
+        auto poseElem = actorElem->GetElement("pose");
+        for (const auto *attrName :
+             {"relative_to", "degrees", "rotation_format"})
+        {
+          auto attr = poseElem->GetAttribute(attrName);
+          if (attr)
+            attr->Reset();
+        }
+        poseElem->Set(pose->Data());
       }
     }
 
