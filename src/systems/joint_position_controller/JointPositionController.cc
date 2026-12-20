@@ -629,11 +629,10 @@ void JointPositionController::PreUpdate(
     return;
   }
 
+  // All joints share one feedback sample and one PID state.
+  const double force = this->dataPtr->posPid.Update(error, _info.dt);
   for (Entity joint : this->dataPtr->jointEntities)
   {
-    // Update force command.
-    double force = this->dataPtr->posPid.Update(error, _info.dt);
-
     auto forceComp =
         _ecm.Component<components::JointForceCmd>(joint);
     if (forceComp == nullptr)
